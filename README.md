@@ -11,20 +11,20 @@ No mmWave Studio needed.
 4. Create the Python environment:
    ```
    python -m venv venv
-   venv\Scripts\pip install numpy pyserial matplotlib
+   venv\Scripts\activate
+   pip install -r requirements.txt
    ```
 
 ## Use
 
 ```
-venv\Scripts\python capture.py --port COM6 --seconds 10
-venv\Scripts\python probe.py captures\<name>.bin --plot
+python capture.py 
 ```
 
-For `--port`, use the radar's "Enhanced" / User UART COM port.
+Set `PORT` and `SECONDS` at the top of `capture.py`. For `PORT`, use the radar's "Enhanced" / User UART COM port.
 
 Each capture writes two files:
-- `captures/<name>.bin`: the raw stream, int16 little-endian, laid out as `frames x chirps x rx x samples x (I,Q)`. If `iq_swap` is true, Q comes first in each pair.
-- `captures/<name>.json`: the radar settings and capture stats. Any lost packets are zero-filled, so frames stay aligned.
+- `captures/<name>.bin`: the raw stream, int16 little-endian, laid out as `frames x chirps x rx x samples x (I,Q)`. The I/Q order is set by `adcbufCfg` in `radar.cfg` (currently Q first). Any lost packets are zero-filled, so frames stay aligned.
+- `captures/<name>.json`: the capture duration and the radar config lines.
 
 Radar settings live in `radar.cfg`.

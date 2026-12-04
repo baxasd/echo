@@ -5,3 +5,4 @@ captures/
 *.bin
 *.npy
 CLAUDE.md
+.ipynb_checkpoints
