@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 captures/
 *.bin
+!data/test.bin
 *.npy
 CLAUDE.md
 .ipynb_checkpoints
