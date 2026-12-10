@@ -24,7 +24,7 @@ python capture.py
 Set `PORT` and `SECONDS` at the top of `capture.py`. For `PORT`, use the radar's "Enhanced" / User UART COM port.
 
 Each capture writes two files:
-- `captures/<name>.bin`: the raw stream, int16 little-endian, laid out as `frames x chirps x rx x samples x (I,Q)`. The I/Q order is set by `adcbufCfg` in `radar.cfg` (currently Q first). Any lost packets are zero-filled, so frames stay aligned.
+- `captures/<name>.bin`: the raw stream, int16 little-endian, laid out as `frames x chirps x rx x samples x (I,Q)`. The I/Q order is set by `adcbufCfg` in `utils/radar.cfg` (currently Q first). Any lost packets are zero-filled, so frames stay aligned.
 - `captures/<name>.json`: the capture duration and the radar config lines.
 
-Radar settings live in `radar.cfg`.
+Radar settings live in `utils/radar.cfg`.

@@ -10,7 +10,7 @@ import serial
 
 PORT = "/dev/ttyUSB0"
 SECONDS = 120
-CFG_PATH = "radar.cfg"
+CFG_PATH = "utils/radar.cfg"
 OUT_DIR = Path("captures")
 
 PC_IP = "192.168.33.30"
