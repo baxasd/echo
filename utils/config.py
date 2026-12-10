@@ -2,7 +2,6 @@
 
 import json
 
-FRAME = 100                  # frame shown in the range-Doppler plot
 DB_LIMITS = (30, 80)         # colour scale
 SPEED_OF_LIGHT = 299_792_458  # m/s
 

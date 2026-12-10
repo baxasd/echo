@@ -2,10 +2,10 @@
 from pathlib import Path
 
 import pyqtgraph as pg
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QFileDialog, QPushButton, QVBoxLayout, QWidget
 
-from utils.config import DB_LIMITS, FRAME, load_config
+from utils.config import DB_LIMITS, load_config
 from utils.dsp import get_axes, get_cube, load, range_doppler, range_time
 
 # Functions
@@ -32,11 +32,16 @@ def update_heatmap(plot, img, heat, x, y):
 def show_capture(doppler_plot, doppler_img, time_plot, time_img, path):
     cfg = load_config(path.with_suffix(".json"))
     cube = get_cube(cfg["tx"] * cfg["loops"], cfg["rx"], cfg["samples"], load(path))
+    cube = cube[:, :, :1].copy()                  # keep only the antenna we plot, to free memory
     velocity, time, distance = get_axes(cfg, len(cube))
 
-    update_heatmap(doppler_plot, doppler_img, range_doppler(cube, FRAME, cfg["tx"]), velocity, distance)
-    doppler_plot.setTitle(f"Range-Doppler at {time[FRAME]:.1f} s")
+    update_heatmap(doppler_plot, doppler_img, range_doppler(cube, 0, cfg["tx"]), velocity, distance)
     update_heatmap(time_plot, time_img, range_time(cube), time, distance)
+    return cube, cfg
+
+def show_frame(plot, img, cube, cfg, frame):
+    img.setImage(range_doppler(cube, frame, cfg["tx"]), autoLevels=False)
+    plot.setTitle(f"Range-Doppler at {frame * cfg['frame_period']:.1f} s")
 
 def main():
     pg.setConfigOptions(background="#14161a", foreground="#d0d4da")
@@ -50,10 +55,23 @@ def main():
     doppler_plot, doppler_img = create_heatmap(win, "Range-Doppler", "Velocity (m/s)")
     time_plot, time_img = create_heatmap(win, "Range-time", "Time (s)")
 
+    cube, cfg, frame = None, None, 0              # the open capture and its next frame
+    timer = QTimer()
+
+    def next_frame():
+        nonlocal frame
+        show_frame(doppler_plot, doppler_img, cube, cfg, frame)
+        frame = (frame + 1) % len(cube)           # loop back to the start
+
+    timer.timeout.connect(next_frame)
+
     def open_file():
+        nonlocal cube, cfg, frame
         path, _ = QFileDialog.getOpenFileName(window, "Open capture", "captures", "Radar capture (*.bin)")
         if path:                                  # empty if cancelled
-            show_capture(doppler_plot, doppler_img, time_plot, time_img, Path(path))
+            cube, cfg = show_capture(doppler_plot, doppler_img, time_plot, time_img, Path(path))
+            frame = 0
+            timer.start(round(cfg["frame_period"] * 1000))  # real-time speed, in ms
             window.setWindowTitle(f"Echo - {Path(path).name}")
 
     button = QPushButton("Open")
