@@ -1,9 +1,6 @@
-# Author: Bakhtiyor Sohibnazarov
-# Date Updated: 04.12.2026
-
 # Imports
 import numpy as np
-import plotly.graph_objects as go
+import pyqtgraph as pg
 
 # Functions
 def load(file_path):
@@ -30,13 +27,18 @@ def to_db(x):
     # Amplitude to decibels; 1e-6 avoids log of zero
     return 20 * np.log10(np.abs(x) + 1e-6)
 
-def plot_heatmap(heat, x, y, x_title, y_title, zmin=30, zmax=80):
-    fig = go.Figure(go.Heatmap(z=heat.T, x=x, y=y, zmin=zmin, zmax=zmax))
-    fig.update_layout(xaxis_title=x_title, yaxis_title=y_title)
-    fig.show()
+def plot_heatmap(win, heat, x, y, x_title, y_title, zmin=30, zmax=80):
+    dx, dy = x[1] - x[0], y[1] - y[0]
+    img = pg.ImageItem(heat)
+    # Scale pixels to real units, with each cell centred on its x/y value
+    img.setRect(x[0] - dx / 2, y[0] - dy / 2, dx * len(x), dy * len(y))
+
+    plot = win.addPlot(labels={"bottom": x_title, "left": y_title})
+    plot.addItem(img)
+    plot.addColorBar(img, colorMap="plasma", values=(zmin, zmax), interactive=False)
 
 def main():
-    FILE_PATH = "captures/1min.bin"
+    FILE_PATH = "data/test.bin"
     CHIRPS, RX, SAMPLES = 3 * 16, 4, 256          # 3 TX x 16 loops
     FRAME_PERIOD = 0.05                           # seconds
     BANDWIDTH = 60e12 * SAMPLES / 5e6             # slope x listening time
@@ -51,13 +53,44 @@ def main():
     moving = remove_clutter(spec, axis=0)         # average over frames
     heat = to_db(moving)
 
+
+    # Velocity setup (from profileCfg: 7 µs idle + 60 µs ramp, 3 TX)
+    WAVELENGTH = 299_792_458 / 60e9                # metres (~5 mm)
+    CHIRP_GAP = 3 * (7e-6 + 60e-6)                 # time between TX0 chirps
+    N_DOP = CHIRPS // 3                            # 16
+    VEL_BIN = WAVELENGTH / (2 * N_DOP * CHIRP_GAP) # m/s per bin
+
+    frame = 100                                   # 37 s, while walking
+    chirps = cube[frame, 0::3, 0, :]               # (16 chirps, 256 samples)
+
+    spec = range_fft(chirps)                       # distance, per chirp
+    spec = remove_clutter(spec, axis=0)            # average over chirps
+    dop = np.fft.fft(spec * np.hanning(N_DOP)[:, None], axis=0)
+    dop = np.fft.fftshift(dop, axes=0)             # put zero speed in the middle
+
+    win = pg.GraphicsLayoutWidget(show=True, size=(1400, 600), title="Echo")
+
     plot_heatmap(
+        win,
+        to_db(dop),
+        x=np.arange(-N_DOP // 2, N_DOP // 2) * VEL_BIN,
+        y=np.arange(SAMPLES) * RANGE_BIN,
+        x_title="Velocity (m/s)",
+        y_title="Distance (m)",
+    )
+
+
+
+    plot_heatmap(
+        win,
         heat,
         x=np.arange(heat.shape[0]) * FRAME_PERIOD,
         y=np.arange(heat.shape[1]) * RANGE_BIN,
         x_title="Time (s)",
         y_title="Distance (m)",
     )
+
+    pg.exec()                                      # keep the window open
 
 if __name__ == "__main__":
     main()

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import serial
 
-PORT = "COM6"
-SECONDS = 10
+PORT = "/dev/ttyUSB0"
+SECONDS = 120
 CFG_PATH = "radar.cfg"
 OUT_DIR = Path("captures")
 
