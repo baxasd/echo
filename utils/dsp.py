@@ -4,15 +4,18 @@ import numpy as np
 # Functions
 def load(file_path):
     # int16 turns every 2 bytes into a whole signed number
-    return np.fromfile(file_path, dtype=np.int16).astype(np.float32)
+    # memmap reads from disk only the parts we use
+    return np.memmap(file_path, dtype=np.int16, mode="r")
 
 def get_cube(chirps, rx, samples, raw):
     # Keep complete frames only
     per_frame = chirps * rx * samples * 2
     raw = raw[:raw.size - raw.size % per_frame]
-    groups = raw.reshape(-1, 4)                   # [Q, Q, I, I]
-    z = groups[:, 2:] + 1j * groups[:, :2]
-    return z.reshape(-1, chirps, rx, samples)     # (frames, chirps, RX, samples)
+    groups = raw.reshape(-1, chirps, rx, samples // 2, 4)  # [Q, Q, I, I]
+    groups = groups[:, :, :1]                     # first antenna, the only one we plot
+    z = np.empty(groups.shape[:-1] + (2,), dtype=np.complex64)
+    z.real, z.imag = groups[..., 2:], groups[..., :2]
+    return z.reshape(-1, chirps, 1, samples)      # (frames, chirps, 1 RX, samples)
 
 def range_fft(data):
     # FFT along the last axis (samples), with a Hanning window

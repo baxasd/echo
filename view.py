@@ -1,88 +1,145 @@
 # Imports
+import time
 from pathlib import Path
-
-import pyqtgraph as pg
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QFileDialog, QPushButton, QVBoxLayout, QWidget
-
+import dearpygui.dearpygui as dpg
+import numpy as np
 from utils.config import DB_LIMITS, load_config
 from utils.dsp import get_axes, get_cube, load, range_doppler, range_time
 
+# DPG Settings
+COLORMAP = dpg.mvPlotColormap_Plasma
+SCALE = 2                     # diplay scaling; Dear PyGui does not detect it (1 = normal screen)
+
 # Functions
-def create_heatmap(win, title, x_title):
-    img = pg.ImageItem()
-    plot = win.addPlot(title=title, labels={"bottom": x_title, "left": "Distance (m)"})
-    plot.setMenuEnabled(False)
-    plot.hideButtons()
-    plot.addItem(img)
-    plot.addColorBar(img, colorMap="plasma", values=DB_LIMITS, label="dB", interactive=False)
-    return plot, img
+def create_heatmap(tag, title, x_title):
+    """ Creates heatmaps when called with correct arguments"""
+    with dpg.plot(label=title, tag=tag, no_menus=True):
+        dpg.add_plot_axis(dpg.mvXAxis, label=x_title, tag=f"{tag}_x")
+        dpg.add_plot_axis(dpg.mvYAxis, label="Distance (m)", tag=f"{tag}_y")
+    dpg.bind_colormap(tag, COLORMAP)
 
-def update_heatmap(plot, img, heat, x, y):
+def to_values(heat):
+    """Flatten numpy array to make data compatible with DPG"""
+    return heat.T[::-1].ravel().tolist()
+
+def to_image(heat):
+    """ Turns and controls DB to Color conversion """
+    colors = np.array([dpg.sample_colormap(COLORMAP, i / 255) for i in range(256)], dtype=np.float32)
+    low, high = DB_LIMITS
+    levels = np.clip((heat - low) / (high - low) * 255, 0, 255).astype(np.uint8)
+    return colors[levels.T[::-1]]
+
+def get_bounds(x, y):
+    """ Get bounds and corners of the heatmap """
     dx, dy = x[1] - x[0], y[1] - y[0]
-    left, bottom = x[0] - dx / 2, y[0] - dy / 2
-    width, height = dx * len(x), dy * len(y)
+    return {"bounds_min": (x[0] - dx / 2, y[0] - dy / 2), "bounds_max": (x[-1] + dx / 2, y[-1] + dy / 2)}
 
-    img.setImage(heat, autoLevels=False)          # keep the colour bar's dB limits
-    # Scale pixels to real units, with each cell centred on its x/y value
-    img.setRect(left, bottom, width, height)
-    # Fit the axes to the heatmap, with no empty border around it
-    plot.setRange(xRange=(left, left + width), yRange=(bottom, bottom + height), padding=0)
+def clear_plot(tag):
+    """ Removes old capture data when loaded with new capture """
+    dpg.delete_item(f"{tag}_y", children_only=True)
+    dpg.fit_axis_data(f"{tag}_x")
+    dpg.fit_axis_data(f"{tag}_y")
 
-def show_capture(doppler_plot, doppler_img, time_plot, time_img, path):
+def show_capture(path):
     cfg = load_config(path.with_suffix(".json"))
     cube = get_cube(cfg["tx"] * cfg["loops"], cfg["rx"], cfg["samples"], load(path))
-    cube = cube[:, :, :1].copy()                  # keep only the antenna we plot, to free memory
-    velocity, time, distance = get_axes(cfg, len(cube))
+    if len(cube) < 2:                             # the time axis needs two points
+        raise ValueError("The capture has fewer than two complete frames")
+    velocity, times, distance = get_axes(cfg, len(cube))
 
-    update_heatmap(doppler_plot, doppler_img, range_doppler(cube, 0, cfg["tx"]), velocity, distance)
-    update_heatmap(time_plot, time_img, range_time(cube), time, distance)
+    doppler, image = range_doppler(cube, 0, cfg["tx"]), to_image(range_time(cube))
+
+    clear_plot("doppler")
+    dpg.add_heat_series(to_values(doppler), len(distance), len(velocity), parent="doppler_y", tag="doppler_heat",
+                        format="", scale_min=DB_LIMITS[0], scale_max=DB_LIMITS[1], **get_bounds(velocity, distance))
+
+    clear_plot("time")
+    dpg.delete_item("textures", children_only=True)
+    texture = dpg.add_static_texture(len(times), len(distance), image.ravel().tolist(), parent="textures")
+    dpg.add_image_series(texture, parent="time_y", **get_bounds(times, distance))
     return cube, cfg
 
-def show_frame(plot, img, cube, cfg, frame):
-    img.setImage(range_doppler(cube, frame, cfg["tx"]), autoLevels=False)
-    plot.setTitle(f"Range-Doppler at {frame * cfg['frame_period']:.1f} s")
+def show_frame(cube, cfg, frame):
+    dpg.set_value("doppler_heat", [to_values(range_doppler(cube, frame, cfg["tx"]))])
+    dpg.configure_item("doppler", label=f"Range-Doppler at {frame * cfg['frame_period']:.1f} s###doppler")
+
+def describe(name, cfg, frames):
+    """ Capture details for the sidebar """
+
+    return "\n".join([
+        name,
+        "",
+        f"Duration: {frames * cfg['frame_period']:.1f} s",
+        f"Frames: {frames}",
+        f"Frame period: {cfg['frame_period'] * 1000:.0f} ms",
+        f"Antennas: {cfg['tx']} TX, {cfg['rx']} RX",
+        f"Chirp loops: {cfg['loops']}",
+        f"Samples: {cfg['samples']}",
+        f"Range bin: {cfg['range_bin'] * 100:.1f} cm",
+        f"Velocity bin: {cfg['vel_bin']:.2f} m/s",
+    ])
 
 def main():
-    pg.setConfigOptions(background="#14161a", foreground="#d0d4da")
-    pg.mkQApp()
-    window = QWidget(windowTitle="Echo")
-    window.resize(1400, 650)
+    """ Main controller of the application """
+    dpg.create_context()
+    dpg.configure_app(manual_callback_management=True)  # run callbacks in our loop, not another thread
 
-    win = pg.GraphicsLayoutWidget()
-    win.ci.setContentsMargins(20, 20, 20, 20)
-    win.ci.setSpacing(30)
-    doppler_plot, doppler_img = create_heatmap(win, "Range-Doppler", "Velocity (m/s)")
-    time_plot, time_img = create_heatmap(win, "Range-time", "Time (s)")
+    # Create window scaled window. Scale may need to be adjusted depending on the screen
+    dpg.create_viewport(title="Echo", width=1400 * SCALE, height=650 * SCALE)
+    dpg.set_global_font_scale(SCALE)
 
-    cube, cfg, frame = None, None, 0              # the open capture and its next frame
-    timer = QTimer()
+    # Empty state of an application
+    cube, cfg, start, shown = None, None, 0, None  # the open capture, its start time and visible frame
+    
+    def open_file(sender, app_data):
+        nonlocal cube, cfg, start, shown
+        path = Path(app_data["file_path_name"])
+        try:
+            cube, cfg = show_capture(path)
+        except (OSError, ValueError, LookupError, MemoryError) as error:
+            # Missing or invalid files; the previous capture keeps playing
+            dpg.set_value("error_text", f"Could not open {path.name}\n\n{type(error).__name__}: {error}")
+            dpg.show_item("error")
+            return
+        start, shown = time.perf_counter(), None
+        dpg.set_viewport_title(f"Echo - {path.name}")
+        dpg.set_value("info", describe(path.name, cfg, len(cube)))
 
-    def next_frame():
-        nonlocal frame
-        show_frame(doppler_plot, doppler_img, cube, cfg, frame)
-        frame = (frame + 1) % len(cube)           # loop back to the start
+    dpg.add_texture_registry(tag="textures")
 
-    timer.timeout.connect(next_frame)
+    with dpg.file_dialog(label="Open capture", default_path="captures", callback=open_file,
+                         show=False, modal=True, width=700 * SCALE, height=400 * SCALE, tag="open_dialog"):
+        dpg.add_file_extension(".bin")
 
-    def open_file():
-        nonlocal cube, cfg, frame
-        path, _ = QFileDialog.getOpenFileName(window, "Open capture", "captures", "Radar capture (*.bin)")
-        if path:                                  # empty if cancelled
-            cube, cfg = show_capture(doppler_plot, doppler_img, time_plot, time_img, Path(path))
-            frame = 0
-            timer.start(round(cfg["frame_period"] * 1000))  # real-time speed, in ms
-            window.setWindowTitle(f"Echo - {Path(path).name}")
+    with dpg.window(label="Echo", modal=True, show=False, autosize=True, tag="error"):
+        dpg.add_text(tag="error_text")
 
-    button = QPushButton("Open")
-    button.clicked.connect(open_file)
+    with dpg.window(tag="main"):
+        with dpg.group(horizontal=True):
+            with dpg.child_window(width=200 * SCALE, border=False):
+                dpg.add_text("Echo")
+                dpg.add_button(label="Open", width=-1, callback=lambda: dpg.show_item("open_dialog"))
+                dpg.add_text("No capture open", wrap=0, tag="info")
+            with dpg.subplots(1, 2, width=-80 * SCALE, height=-1, no_title=True, no_menus=True):
+                create_heatmap("doppler", "Range-Doppler###doppler", "Velocity (m/s)")
+                create_heatmap("time", "Range-time", "Time (s)")
+            dpg.add_colormap_scale(label="dB", colormap=COLORMAP, min_scale=DB_LIMITS[0], max_scale=DB_LIMITS[1],
+                                   width=70 * SCALE, height=-1)
 
-    layout = QVBoxLayout(window)
-    layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
-    layout.addWidget(win)
+    dpg.set_primary_window("main", True)          # fill the whole window
+    dpg.setup_dearpygui()
+    dpg.show_viewport()
 
-    window.show()
-    pg.exec()                                     # keep the window open
+    while dpg.is_dearpygui_running():
+        dpg.run_callbacks(dpg.get_callback_queue())
+        if cube is not None:
+            # Real-time speed, looping back to the start
+            frame = int((time.perf_counter() - start) / cfg["frame_period"]) % len(cube)
+            if frame != shown:
+                show_frame(cube, cfg, frame)
+                shown = frame
+        dpg.render_dearpygui_frame()
+    dpg.destroy_context()
 
 if __name__ == "__main__":
     main()
