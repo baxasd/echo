@@ -1,4 +1,4 @@
-"""Capture raw ADC data from an IWR6843 + DCA1000EVM (Windows)."""
+"""Capture raw ADC data from an IWR6843 + DCA1000EVM (Linux)."""
 
 import json
 import socket
