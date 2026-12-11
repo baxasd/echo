@@ -3,6 +3,7 @@
 import json
 
 DB_LIMITS = (30, 80)         # colour scale
+AZIMUTH_LIMITS = (-20, 0)    # range-azimuth colour scale, dB below each distance's peak
 SPEED_OF_LIGHT = 299_792_458  # m/s
 
 
