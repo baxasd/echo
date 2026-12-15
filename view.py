@@ -1,27 +1,20 @@
 # Imports
-import time
 from pathlib import Path
 import dearpygui.dearpygui as dpg
 import numpy as np
-from utils.config import AZIMUTH_LIMITS, DB_LIMITS, load_config
-from utils.dsp import get_axes, get_cube, load, micro_doppler, range_azimuth, range_doppler, range_time
+from utils.config import DB_LIMITS, load_config
+from utils.dsp import DOPPLER_RANGE, get_axes, get_cube, load, doppler_time, range_time
 
 # DPG Settings
 COLORMAP = dpg.mvPlotColormap_Plasma
 SCALE = 2                     # diplay scaling; Dear PyGui does not detect it (1 = normal screen)
-PLOTS = ("doppler", "azimuth", "time", "micro")
 
 # Functions
-def create_heatmap(tag, title, x_title, width, height, y_title="Distance (m)"):
+def create_heatmap(tag, title, y_title):
     """ Creates heatmaps when called with correct arguments"""
-    with dpg.plot(label=title, tag=tag, no_menus=True, width=width, height=height):
-        dpg.add_plot_axis(dpg.mvXAxis, label=x_title, tag=f"{tag}_x")
+    with dpg.plot(label=title, tag=tag, no_menus=True):
+        dpg.add_plot_axis(dpg.mvXAxis, label="Time (s)", tag=f"{tag}_x")
         dpg.add_plot_axis(dpg.mvYAxis, label=y_title, tag=f"{tag}_y")
-    dpg.bind_colormap(tag, COLORMAP)
-
-def to_values(heat):
-    """Flatten numpy array to make data compatible with DPG"""
-    return heat.T[::-1].ravel().tolist()
 
 def to_image(heat):
     """ Turns and controls DB to Color conversion """
@@ -35,45 +28,27 @@ def get_bounds(x, y):
     dx, dy = x[1] - x[0], y[1] - y[0]
     return {"bounds_min": (x[0] - dx / 2, y[0] - dy / 2), "bounds_max": (x[-1] + dx / 2, y[-1] + dy / 2)}
 
-def clear_plot(tag):
-    """ Removes old capture data when loaded with new capture """
+def show_heatmap(tag, heat, x, y):
+    """ Replaces the old capture's image in a plot """
     dpg.delete_item(f"{tag}_y", children_only=True)
+    texture = dpg.add_static_texture(len(x), len(y), to_image(heat).ravel(), parent="textures")
+    dpg.add_image_series(texture, parent=f"{tag}_y", **get_bounds(x, y))
     dpg.fit_axis_data(f"{tag}_x")
     dpg.fit_axis_data(f"{tag}_y")
 
 def show_capture(path):
     cfg = load_config(path.with_suffix(".json"))
-    cube = get_cube(cfg["tx"] * cfg["loops"], cfg["rx"], cfg["samples"], load(path))
+    cube = get_cube(cfg, load(path))
     if len(cube) < 2:                             # the time axis needs two points
         raise ValueError("The capture has fewer than two complete frames")
-    velocity, times, distance, angle = get_axes(cfg, len(cube))
+    velocity, times, distance = get_axes(cfg, len(cube))
 
-    doppler, image = range_doppler(cube, 0, cfg["tx"]), to_image(range_time(cube))
+    distances, velocities = range_time(cube), doppler_time(cube, cfg)
 
-    clear_plot("doppler")
-    dpg.add_heat_series(to_values(doppler), len(distance), len(velocity), parent="doppler_y", tag="doppler_heat",
-                        format="", scale_min=DB_LIMITS[0], scale_max=DB_LIMITS[1], **get_bounds(velocity, distance))
-
-    clear_plot("azimuth")
-    dpg.add_heat_series(to_values(range_azimuth(cube, 0, cfg["tx"])), len(distance), len(angle), parent="azimuth_y",
-                        tag="azimuth_heat", format="", scale_min=AZIMUTH_LIMITS[0], scale_max=AZIMUTH_LIMITS[1],
-                        **get_bounds(angle, distance))
-
-    clear_plot("time")
     dpg.delete_item("textures", children_only=True)
-    texture = dpg.add_static_texture(len(times), len(distance), image.ravel(), parent="textures")
-    dpg.add_image_series(texture, parent="time_y", **get_bounds(times, distance))
-
-    clear_plot("micro")
-    image = to_image(micro_doppler(cube, cfg["tx"]))
-    texture = dpg.add_static_texture(len(times), len(velocity), image.ravel(), parent="textures")
-    dpg.add_image_series(texture, parent="micro_y", **get_bounds(times, velocity))
-    return cube, cfg
-
-def show_frame(cube, cfg, frame):
-    dpg.set_value("doppler_heat", [to_values(range_doppler(cube, frame, cfg["tx"]))])
-    dpg.set_value("azimuth_heat", [to_values(range_azimuth(cube, frame, cfg["tx"]))])
-    dpg.configure_item("doppler", label=f"Range-Doppler at {frame * cfg['frame_period']:.1f} s###doppler")
+    show_heatmap("time", distances, times, distance)
+    show_heatmap("doppler", velocities, times, velocity)
+    return cfg, len(cube)
 
 def describe(name, cfg, frames):
     """ Capture details for the sidebar """
@@ -100,24 +75,18 @@ def main():
     with dpg.font_registry():
         dpg.bind_font(dpg.add_font(str(Path(__file__).parent / "utils" / "font.ttf"), 15 * SCALE))
 
-    # Empty state of an application
-    cube, cfg, start, shown = None, None, 0, None  # the open capture, its start time and visible frame
-    row_height = None                              # plot height, half the window
-    
     def open_file(sender, app_data):
-        nonlocal cube, cfg, start, shown
         path = Path(app_data["file_path_name"])
         try:
-            cube, cfg = show_capture(path)
+            cfg, frames = show_capture(path)
         except (OSError, ValueError, LookupError, MemoryError) as error:
-            # Missing or invalid files; the previous capture keeps playing
+            # Missing or invalid files; the previous capture stays open
             dpg.set_value("error_text", f"Could not open {path.name}\n\n{type(error).__name__}: {error}")
             dpg.show_item("error")
             return
-        start, shown = time.perf_counter(), None
         dpg.hide_item("info")
         dpg.delete_item("info_table", children_only=True, slot=1)  # slot 1 holds the rows
-        for key, value in describe(path.name, cfg, len(cube)).items():
+        for key, value in describe(path.name, cfg, frames).items():
             with dpg.table_row(parent="info_table"):
                 dpg.add_text(key)
                 dpg.add_text(value)
@@ -133,7 +102,7 @@ def main():
 
     with dpg.window(tag="main"):
         with dpg.group(horizontal=True):
-            with dpg.child_window(width=200 * SCALE, border=True, tag="sidebar"):
+            with dpg.child_window(width=200 * SCALE, border=True):
                 with dpg.child_window(height=-38 * SCALE, border=False):
                     dpg.add_text("Echo")
                     dpg.add_separator()
@@ -145,18 +114,10 @@ def main():
                 dpg.add_button(label="Open", width=-1, height=30 * SCALE,
                                callback=lambda: dpg.show_item("open_dialog"))
 
-            with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchSame, width=-72 * SCALE):
-                dpg.add_table_column()
-                dpg.add_table_column()
-                with dpg.table_row():
-                    create_heatmap("doppler", "Range-Doppler###doppler", "Velocity (m/s)", -1, -1)
-                    create_heatmap("azimuth", "Range-azimuth (relative to peak)", "Angle", -1, -1)
-                with dpg.table_row():
-                    create_heatmap("time", "Range-time", "Time (s)", -1, -1)
-                    create_heatmap("micro", "Micro-Doppler", "Time (s)", -1, -1, "Velocity (m/s)")
-                # x axis is sin(angle), where the FFT bins are evenly spaced; label it in degrees
-                dpg.set_axis_ticks("azimuth_x", tuple((f"{d}°", float(np.sin(np.radians(d))))
-                                                      for d in (-60, -30, 0, 30, 60)))
+            with dpg.subplots(2, 1, link_all_x=True, width=-72 * SCALE, height=-1):
+                create_heatmap("time", "Range-time", "Distance (m)")
+                create_heatmap("doppler", f"Doppler-time, {DOPPLER_RANGE[0]}-{DOPPLER_RANGE[1]} m",
+                               "Velocity (m/s), + is moving away")
 
             dpg.add_colormap_scale(label="dB", colormap=COLORMAP, min_scale=DB_LIMITS[0], max_scale=DB_LIMITS[1],
                                    width=64 * SCALE, height=-1)
@@ -167,18 +128,6 @@ def main():
 
     while dpg.is_dearpygui_running():
         dpg.run_callbacks(dpg.get_callback_queue())
-        # Split the window height between the two rows of plots, also after a resize
-        height = dpg.get_item_rect_size("sidebar")[1] // 2 - 4 * SCALE
-        if height > 0 and height != row_height:
-            for tag in PLOTS:
-                dpg.configure_item(tag, height=height)
-            row_height = height
-        if cube is not None:
-            # Real-time speed, looping back to the start
-            frame = int((time.perf_counter() - start) / cfg["frame_period"]) % len(cube)
-            if frame != shown:
-                show_frame(cube, cfg, frame)
-                shown = frame
         dpg.render_dearpygui_frame()
     dpg.destroy_context()
 
