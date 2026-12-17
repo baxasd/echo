@@ -1,60 +1,47 @@
 # Imports
 from pathlib import Path
-import dearpygui.dearpygui as dpg
-import numpy as np
+from PySide6.QtCore import QRectF                 # import PySide6 first, so pyqtgraph uses it
+from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
+                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
+import pyqtgraph as pg
+import qt_themes
 from utils.config import DB_LIMITS, load_config
-from utils.dsp import DOPPLER_RANGE, get_axes, get_cube, load, doppler_time, range_time
+from utils.dsp import DOPPLER_RANGE, get_axes, get_cube, load, range_doppler_time
 
-# DPG Settings
-COLORMAP = dpg.mvPlotColormap_Plasma
-SCALE = 2                     # diplay scaling; Dear PyGui does not detect it (1 = normal screen)
+# Settings
+THEME = "catppuccin_latte"
+COLORMAP = "plasma"
+SIDEBAR_WIDTH = 240
 
 # Functions
-def create_heatmap(tag, title, y_title):
-    """ Creates heatmaps when called with correct arguments"""
-    with dpg.plot(label=title, tag=tag, no_menus=True):
-        dpg.add_plot_axis(dpg.mvXAxis, label="Time (s)", tag=f"{tag}_x")
-        dpg.add_plot_axis(dpg.mvYAxis, label=y_title, tag=f"{tag}_y")
+def create_heatmap(graphics, row, title, y_title):
+    """ Adds an empty plot and returns it with its image """
+    plot = graphics.addPlot(row=row, col=0, title=title)
+    plot.setLabel("bottom", "Time (s)")
+    plot.setLabel("left", y_title)
+    plot.getAxis("left").setWidth(60)             # same width, so both time axes line up
+    image = pg.ImageItem()
+    plot.addItem(image)
+    return plot, image
 
-def to_image(heat):
-    """ Turns and controls DB to Color conversion """
-    colors = np.array([dpg.sample_colormap(COLORMAP, i / 255) for i in range(256)], dtype=np.float32)
-    low, high = DB_LIMITS
-    levels = np.clip((heat - low) / (high - low) * 255, 0, 255).astype(np.uint8)
-    return colors[levels.T[::-1]]
-
-def get_bounds(x, y):
-    """ Get bounds and corners of the heatmap """
+def show_heatmap(plot, image, heat, x, y):
+    """ Replaces the image in a plot; each bin is centred on its value """
     dx, dy = x[1] - x[0], y[1] - y[0]
-    return {"bounds_min": (x[0] - dx / 2, y[0] - dy / 2), "bounds_max": (x[-1] + dx / 2, y[-1] + dy / 2)}
+    image.setImage(heat, autoLevels=False)        # keep the colour bar's limits
+    image.setRect(QRectF(x[0] - dx / 2, y[0] - dy / 2, len(x) * dx, len(y) * dy))
+    plot.autoRange(padding=0)
 
-def show_heatmap(tag, heat, x, y):
-    """ Replaces the old capture's image in a plot """
-    dpg.delete_item(f"{tag}_y", children_only=True)
-    texture = dpg.add_static_texture(len(x), len(y), to_image(heat).ravel(), parent="textures")
-    dpg.add_image_series(texture, parent=f"{tag}_y", **get_bounds(x, y))
-    dpg.fit_axis_data(f"{tag}_x")
-    dpg.fit_axis_data(f"{tag}_y")
-
-def show_capture(path):
+def read_capture(path):
+    """ Returns the settings, axes and both heatmaps of a capture """
     cfg = load_config(path.with_suffix(".json"))
     cube = get_cube(cfg, load(path))
     if len(cube) < 2:                             # the time axis needs two points
         raise ValueError("The capture has fewer than two complete frames")
-    velocity, times, distance = get_axes(cfg, len(cube))
+    return cfg, get_axes(cfg, len(cube)), range_doppler_time(cube, cfg)
 
-    distances, velocities = range_time(cube), doppler_time(cube, cfg)
-
-    dpg.delete_item("textures", children_only=True)
-    show_heatmap("time", distances, times, distance)
-    show_heatmap("doppler", velocities, times, velocity)
-    return cfg, len(cube)
-
-def describe(name, cfg, frames):
-    """ Capture details for the sidebar """
-
+def describe(cfg, frames):
+    """ Capture details for the sidebar, two per row """
     return {
-        "File": name,
         "Duration": f"{frames * cfg['frame_period']:.1f} s",
         "Frames": f"{frames}",
         "Frame period": f"{cfg['frame_period'] * 1000:.0f} ms",
@@ -67,69 +54,82 @@ def describe(name, cfg, frames):
 
 def main():
     """ Main controller of the application """
-    dpg.create_context()
-    dpg.configure_app(manual_callback_management=True)  # run callbacks in our loop, not another thread
+    app = QApplication([])
+    qt_themes.set_theme(THEME)
+    pg.setConfigOptions(background="w", foreground="k")  # plots do not follow the Qt theme
 
-    # Create window scaled window. Scale may need to be adjusted depending on the screen
-    dpg.create_viewport(title="Echo", width=1200 * SCALE, height=700 * SCALE)
-    with dpg.font_registry():
-        dpg.bind_font(dpg.add_font(str(Path(__file__).parent / "utils" / "font.ttf"), 15 * SCALE))
+    # ---------- Main window: sidebar | plots and colour bar ----------
+    window = QMainWindow()
+    window.setWindowTitle("Echo")
+    window.resize(1200, 700)
+    window.setCentralWidget(QWidget())
+    layout = QHBoxLayout(window.centralWidget())
 
-    def open_file(sender, app_data):
-        path = Path(app_data["file_path_name"])
+    # ----- Sidebar -----
+    sidebar = QWidget()
+    sidebar.setFixedWidth(SIDEBAR_WIDTH)
+    side = QVBoxLayout(sidebar)
+    layout.addWidget(sidebar)
+
+    # Title
+    side.addWidget(QLabel("Echo"))
+    side.addSpacing(12)
+
+    # Data source: open button and current file
+    open_button = QPushButton("Open File")
+    file_name = QLabel("No capture open")
+    side.addWidget(QLabel("DATA SOURCE"))
+    side.addWidget(open_button)
+    side.addWidget(file_name)
+    side.addSpacing(12)
+
+    # Capture details: filled by open_file
+    details = QGridLayout()
+    side.addWidget(QLabel("CAPTURE DETAILS"))
+    side.addLayout(details)
+    side.addStretch()                             # push everything to the top
+
+    # ----- Plots: stacked, with a shared time axis -----
+    graphics = pg.GraphicsLayoutWidget()
+    layout.addWidget(graphics)
+    range_plot, range_image = create_heatmap(graphics, 0, "Range-time", "Distance (m)")
+    doppler_plot, doppler_image = create_heatmap(
+        graphics, 1, f"Doppler-time, {DOPPLER_RANGE[0]}-{DOPPLER_RANGE[1]} m", "Velocity (m/s), + is moving away")
+    doppler_plot.setXLink(range_plot)
+
+    # ----- Colour bar: shared by both plots -----
+    colour_bar = pg.ColorBarItem(values=DB_LIMITS, colorMap=COLORMAP, label="dB")
+    colour_bar.setImageItem([range_image, doppler_image])
+    graphics.addItem(colour_bar, row=0, col=1, rowspan=2)
+
+    # ---------- Action: open a capture ----------
+    def open_file():
+        name, _ = QFileDialog.getOpenFileName(window, "Open capture", "captures", "Captures (*.bin)")
+        if not name:                              # cancelled
+            return
+        path = Path(name)
         try:
-            cfg, frames = show_capture(path)
+            cfg, (velocity, times, distance), (ranges, dopplers) = read_capture(path)
         except (OSError, ValueError, LookupError, MemoryError) as error:
             # Missing or invalid files; the previous capture stays open
-            dpg.set_value("error_text", f"Could not open {path.name}\n\n{type(error).__name__}: {error}")
-            dpg.show_item("error")
+            QMessageBox.critical(window, "Echo", f"Could not open {path.name}\n\n{type(error).__name__}: {error}")
             return
-        dpg.hide_item("info")
-        dpg.delete_item("info_table", children_only=True, slot=1)  # slot 1 holds the rows
-        for key, value in describe(path.name, cfg, frames).items():
-            with dpg.table_row(parent="info_table"):
-                dpg.add_text(key)
-                dpg.add_text(value)
+        show_heatmap(range_plot, range_image, ranges, times, distance)
+        show_heatmap(doppler_plot, doppler_image, dopplers, times, velocity)
 
-    dpg.add_texture_registry(tag="textures")
+        file_name.setText(path.name)
+        while details.count():                    # remove the previous capture's details
+            details.takeAt(0).widget().setParent(None)
+        for i, (label, value) in enumerate(describe(cfg, len(times)).items()):
+            tile = QLabel(f"{label}\n{value}")
+            tile.setFrameShape(QLabel.Shape.StyledPanel)
+            details.addWidget(tile, i // 2, i % 2)
 
-    with dpg.file_dialog(label="Open capture", default_path="captures", callback=open_file,
-                         show=False, modal=True, width=700 * SCALE, height=400 * SCALE, tag="open_dialog"):
-        dpg.add_file_extension(".bin")
+    open_button.clicked.connect(open_file)
 
-    with dpg.window(label="Echo", modal=True, show=False, autosize=True, tag="error"):
-        dpg.add_text(tag="error_text")
-
-    with dpg.window(tag="main"):
-        with dpg.group(horizontal=True):
-            with dpg.child_window(width=200 * SCALE, border=True):
-                with dpg.child_window(height=-38 * SCALE, border=False):
-                    dpg.add_text("Echo")
-                    dpg.add_separator()
-                    dpg.add_spacer(height=4 * SCALE)
-                    dpg.add_text("No capture open", wrap=0, tag="info")
-                    with dpg.table(header_row=False, tag="info_table"):
-                        dpg.add_table_column()
-                        dpg.add_table_column()
-                dpg.add_button(label="Open", width=-1, height=30 * SCALE,
-                               callback=lambda: dpg.show_item("open_dialog"))
-
-            with dpg.subplots(2, 1, link_all_x=True, width=-72 * SCALE, height=-1):
-                create_heatmap("time", "Range-time", "Distance (m)")
-                create_heatmap("doppler", f"Doppler-time, {DOPPLER_RANGE[0]}-{DOPPLER_RANGE[1]} m",
-                               "Velocity (m/s), + is moving away")
-
-            dpg.add_colormap_scale(label="dB", colormap=COLORMAP, min_scale=DB_LIMITS[0], max_scale=DB_LIMITS[1],
-                                   width=64 * SCALE, height=-1)
-
-    dpg.set_primary_window("main", True)          # fill the whole window
-    dpg.setup_dearpygui()
-    dpg.show_viewport()
-
-    while dpg.is_dearpygui_running():
-        dpg.run_callbacks(dpg.get_callback_queue())
-        dpg.render_dearpygui_frame()
-    dpg.destroy_context()
+    # ---------- Run until the window is closed ----------
+    window.show()
+    app.exec()
 
 if __name__ == "__main__":
     main()

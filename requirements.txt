@@ -1,3 +1,5 @@
 numpy==2.5.5
 pyserial==3.5
-dearpygui==2.3.1
+PySide6-Essentials==6.12.1
+pyqtgraph==0.14.0
+qt-themes==0.4.1

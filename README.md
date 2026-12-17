@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)
 ![NumPy](https://img.shields.io/badge/NumPy-013243?style=flat-square&logo=numpy&logoColor=white)
-![Dear PyGui](https://img.shields.io/badge/Dear_PyGui-2.3-4B8BBE?style=flat-square)
+![PySide6](https://img.shields.io/badge/PySide6-6.12-41CD52?style=flat-square&logo=qt&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)
 ![Radar](https://img.shields.io/badge/Radar-IWR6843-CC0000?style=flat-square)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE.md)
@@ -27,10 +27,7 @@ pip install -r requirements.txt
 python view.py
 ```
 
-Click **Open** and choose `data/test.bin`.
-
-> [!TIP]
-> If the window is too big for your screen, set `SCALE = 1` at the top of `view.py`. The default of 2 suits high-DPI displays.
+Click **Open File** and choose `data/test.bin`.
 
 ## Initial Hardware setup
 
@@ -82,7 +79,7 @@ Set these at the top of `capture.py`:
 | `PORT` | `/dev/ttyUSB0` | The radar's "Enhanced" serial port. `ls -l /dev/serial/by-id/` lists both; it is usually the one with `if00`. |
 | `SECONDS` | `120` | Recording length. Two minutes takes about 450 MB. |
 
-Chirp and frame settings are in [`utils/radar.cfg`](utils/radar.cfg). The current profile records 20 frames per second, with 4.9 cm range bins and 0.78 m/s velocity bins.
+Chirp and frame settings are in [`utils/radar.cfg`](utils/radar.cfg). The current profile records 20 frames per second, with 4.9 cm range bins and 0.75 m/s velocity bins.
 
 > [!IMPORTANT]
 > Let the recording finish. The `.json` file is written last, and the viewer can't open a `.bin` without it.
@@ -94,7 +91,7 @@ Each recording is a pair of files in `captures/`, named by date and time:
 - **`.bin`** holds little-endian `int16` samples, ordered by frame, chirp, receiver and sample. Values come in groups of four, `Q0 Q1 I0 I1`, covering two complex samples.
 - **`.json`** holds the recording length and the radar commands used, so old captures still open after you change `radar.cfg`.
 
-The file contains every antenna, but the viewer currently uses only the first transmitter and receiver.
+The file contains every antenna, and the viewer averages all transmitter-receiver pairs.
 
 ## License
 
