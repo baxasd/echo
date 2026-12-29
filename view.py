@@ -1,135 +1,90 @@
-# Imports
+"""Turns a .bin recording into a PDF with distance and velocity plots."""
+
+import sys
 from pathlib import Path
-from PySide6.QtCore import QRectF                 # import PySide6 first, so pyqtgraph uses it
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
-import pyqtgraph as pg
-import qt_themes
-from utils.config import DB_LIMITS, load_config
-from utils.dsp import DOPPLER_RANGE, get_axes, get_cube, load, range_doppler_time
 
-# Settings
-THEME = "catppuccin_latte"
-COLORMAP = "plasma"
-SIDEBAR_WIDTH = 240
+import numpy as np
+from matplotlib.figure import Figure  # used without pyplot, which would open a hidden window
 
-# Functions
-def create_heatmap(graphics, row, title, y_title):
-    """ Adds an empty plot and returns it with its image """
-    plot = graphics.addPlot(row=row, col=0, title=title)
-    plot.setLabel("bottom", "Time (s)")
-    plot.setLabel("left", y_title)
-    plot.getAxis("left").setWidth(60)             # same width, so both time axes line up
-    image = pg.ImageItem()
-    plot.addItem(image)
-    return plot, image
+from utils.config import load_config
+from utils.dsp import DOPPLER_RANGE, get_axes, get_cube, load, missing_data, range_doppler_time
 
-def show_heatmap(plot, image, heat, x, y):
-    """ Replaces the image in a plot; each bin is centred on its value """
-    dx, dy = x[1] - x[0], y[1] - y[0]
-    image.setImage(heat, autoLevels=False)        # keep the colour bar's limits
-    image.setRect(QRectF(x[0] - dx / 2, y[0] - dy / 2, len(x) * dx, len(y) * dy))
-    plot.autoRange(padding=0)
 
-def read_capture(path):
-    """ Returns the settings, axes and both heatmaps of a capture """
+# --- Progress bar ---
+
+def progress(frames, width=30):
+    """Pass the frames through while drawing a progress bar."""
+    total = len(frames)
+    for done, frame in enumerate(frames, start=1):
+        yield frame
+        bar = "*" * (width * done // total)
+        print(f"\r  [{bar:-<{width}}] {100 * done // total}%", end="", flush=True)
+    print()
+
+
+# --- Plotting ---
+
+def shrink(times, heat, width=2000):
+    """Shorten long recordings to about `width` columns, keeping the peaks."""
+    step = int(np.ceil(len(heat) / width))
+    starts = np.arange(0, len(heat), step)
+    return times[starts], np.maximum.reduceat(heat, starts, axis=0)
+
+
+def edges(values):
+    """Return the outer edges of evenly spaced cells centred on `values`."""
+    half = (values[1] - values[0]) / 2
+    return values[0] - half, values[-1] + half
+
+
+def heatmap(ax, times, values, heat, title, label):
+    """Draw signal strength over time, with `values` on the vertical axis."""
+    times, heat = shrink(times, heat)
+    low, high = np.percentile(heat, (5, 99.5))  # keeps outliers from washing out the colours
+    image = ax.imshow(
+        heat.T,
+        extent=(*edges(times), *edges(values)),
+        vmin=low,
+        vmax=high,
+        cmap="plasma",
+        origin="lower",
+        aspect="auto",
+        interpolation="nearest",
+    )
+    ax.set(title=title, xlabel="Time (s)", ylabel=label)
+    ax.figure.colorbar(image, ax=ax, label="dB")
+
+
+# --- Report ---
+
+def report(path):
+    """Turn one recording into reports/<name>.pdf."""
     cfg = load_config(path.with_suffix(".json"))
     cube = get_cube(cfg, load(path))
-    if len(cube) < 2:                             # the time axis needs two points
+    if len(cube) < 2:
         raise ValueError("The capture has fewer than two complete frames")
-    return cfg, get_axes(cfg, len(cube)), range_doppler_time(cube, cfg)
 
-def describe(cfg, frames):
-    """ Capture details for the sidebar, two per row """
-    return {
-        "Duration": f"{frames * cfg['frame_period']:.1f} s",
-        "Frames": f"{frames}",
-        "Frame period": f"{cfg['frame_period'] * 1000:.0f} ms",
-        "Antennas": f"{cfg['tx']} TX, {cfg['rx']} RX",
-        "Chirp loops": f"{cfg['loops']}",
-        "Samples": f"{cfg['samples']}",
-        "Range bin": f"{cfg['range_bin'] * 100:.1f} cm",
-        "Velocity bin": f"{cfg['vel_bin']:.2f} m/s",
-    }
+    velocity, times, distance = get_axes(cfg, len(cube))
+    ranges, dopplers = range_doppler_time(cube, cfg, progress)
+
+    fig = Figure(figsize=(14, 10), layout="constrained")
+    fig.suptitle(f"{path.name}, missing data {missing_data(cube):.3%}")
+    top, bottom = fig.subplots(2)
+    near, far = DOPPLER_RANGE
+    heatmap(top, times, distance, ranges, "Range", "Distance (m)")
+    heatmap(bottom, times, velocity, dopplers, f"Doppler, {near}-{far} m", "Velocity (m/s)")
+
+    out = Path("reports") / f"{path.stem}.pdf"
+    out.parent.mkdir(exist_ok=True)
+    fig.savefig(out, dpi=150)
+    print(f"{path} -> {out}")
+
 
 def main():
-    """ Main controller of the application """
-    app = QApplication([])
-    qt_themes.set_theme(THEME)
-    pg.setConfigOptions(background="w", foreground="k")  # plots do not follow the Qt theme
+    if len(sys.argv) != 2 or not sys.argv[1].endswith(".bin"):
+        sys.exit("Input file is missing. Example usage: python view.py filename.bin")
+    report(Path(sys.argv[1]))
 
-    # ---------- Main window: sidebar | plots and colour bar ----------
-    window = QMainWindow()
-    window.setWindowTitle("Echo")
-    window.resize(1200, 700)
-    window.setCentralWidget(QWidget())
-    layout = QHBoxLayout(window.centralWidget())
-
-    # ----- Sidebar -----
-    sidebar = QWidget()
-    sidebar.setFixedWidth(SIDEBAR_WIDTH)
-    side = QVBoxLayout(sidebar)
-    layout.addWidget(sidebar)
-
-    # Title
-    side.addWidget(QLabel("Echo"))
-    side.addSpacing(12)
-
-    # Data source: open button and current file
-    open_button = QPushButton("Open File")
-    file_name = QLabel("No capture open")
-    side.addWidget(QLabel("DATA SOURCE"))
-    side.addWidget(open_button)
-    side.addWidget(file_name)
-    side.addSpacing(12)
-
-    # Capture details: filled by open_file
-    details = QGridLayout()
-    side.addWidget(QLabel("CAPTURE DETAILS"))
-    side.addLayout(details)
-    side.addStretch()                             # push everything to the top
-
-    # ----- Plots: stacked, with a shared time axis -----
-    graphics = pg.GraphicsLayoutWidget()
-    layout.addWidget(graphics)
-    range_plot, range_image = create_heatmap(graphics, 0, "Range-time", "Distance (m)")
-    doppler_plot, doppler_image = create_heatmap(
-        graphics, 1, f"Doppler-time, {DOPPLER_RANGE[0]}-{DOPPLER_RANGE[1]} m", "Velocity (m/s), + is moving away")
-    doppler_plot.setXLink(range_plot)
-
-    # ----- Colour bar: shared by both plots -----
-    colour_bar = pg.ColorBarItem(values=DB_LIMITS, colorMap=COLORMAP, label="dB")
-    colour_bar.setImageItem([range_image, doppler_image])
-    graphics.addItem(colour_bar, row=0, col=1, rowspan=2)
-
-    # ---------- Action: open a capture ----------
-    def open_file():
-        name, _ = QFileDialog.getOpenFileName(window, "Open capture", "captures", "Captures (*.bin)")
-        if not name:                              # cancelled
-            return
-        path = Path(name)
-        try:
-            cfg, (velocity, times, distance), (ranges, dopplers) = read_capture(path)
-        except (OSError, ValueError, LookupError, MemoryError) as error:
-            # Missing or invalid files; the previous capture stays open
-            QMessageBox.critical(window, "Echo", f"Could not open {path.name}\n\n{type(error).__name__}: {error}")
-            return
-        show_heatmap(range_plot, range_image, ranges, times, distance)
-        show_heatmap(doppler_plot, doppler_image, dopplers, times, velocity)
-
-        file_name.setText(path.name)
-        while details.count():                    # remove the previous capture's details
-            details.takeAt(0).widget().setParent(None)
-        for i, (label, value) in enumerate(describe(cfg, len(times)).items()):
-            tile = QLabel(f"{label}\n{value}")
-            tile.setFrameShape(QLabel.Shape.StyledPanel)
-            details.addWidget(tile, i // 2, i % 2)
-
-    open_button.clicked.connect(open_file)
-
-    # ---------- Run until the window is closed ----------
-    window.show()
-    app.exec()
 
 if __name__ == "__main__":
     main()

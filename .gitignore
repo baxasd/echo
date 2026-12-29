@@ -2,6 +2,7 @@ venv/
 __pycache__/
 *.pyc
 captures/
+reports/
 *.bin
 !data/test.bin
 *.npy

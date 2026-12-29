@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)
 ![NumPy](https://img.shields.io/badge/NumPy-013243?style=flat-square&logo=numpy&logoColor=white)
-![PySide6](https://img.shields.io/badge/PySide6-6.12-41CD52?style=flat-square&logo=qt&logoColor=white)
+![Matplotlib](https://img.shields.io/badge/Matplotlib-11557C?style=flat-square)
 ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)
 ![Radar](https://img.shields.io/badge/Radar-IWR6843-CC0000?style=flat-square)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE.md)
@@ -24,10 +24,12 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-python view.py
+python view.py data/test.bin
 ```
 
-Click **Open File** and choose `data/test.bin`.
+This writes `reports/test.pdf`, one page with all the plots.
+
+To process your own recording, pass its file name: `python view.py captures/<name>.bin`.
 
 ## Initial Hardware setup
 
@@ -61,7 +63,7 @@ sudo sysctl --system
 ```
 
 > [!WARNING]
-> Don't skip the buffer step. If it overflows, packets are lost, and Echo fills the gaps with zeros without telling you.
+> Don't skip the buffer step. If it overflows, packets are lost, and Echo fills the gaps with zeros. The title of the report shows the share as **missing data**.
 
 > [!NOTE]
 > If you use a firewall, allow incoming UDP on ports 4096 and 4098.
