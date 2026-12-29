@@ -7,7 +7,7 @@ import numpy as np
 from matplotlib.figure import Figure  # used without pyplot, which would open a hidden window
 
 from utils.config import load_config
-from utils.dsp import DOPPLER_RANGE, get_axes, get_cube, load, missing_data, range_doppler_time
+from utils.dsp import ANGLES, DOPPLER_RANGE, get_axes, get_cube, load, missing_data, range_doppler_time, to_complex
 
 
 # --- Progress bar ---
@@ -35,6 +35,16 @@ def edges(values):
     """Return the outer edges of evenly spaced cells centred on `values`."""
     half = (values[1] - values[0]) / 2
     return values[0] - half, values[-1] + half
+
+
+def lines(ax, x, series, title, xlabel, ylabel):
+    """Draw one line for each name and its values in `series`."""
+    for (name, values), color in zip(series.items(), ("#257de0", "#f47230")):
+        ax.plot(x, values, label=name, color=color, linewidth=1.5)
+    ax.set(title=title, xlabel=xlabel, ylabel=ylabel)
+    ax.margins(x=0)
+    ax.grid(alpha=0.3)
+    ax.legend()
 
 
 def heatmap(ax, times, values, heat, title, label):
@@ -65,14 +75,22 @@ def report(path):
         raise ValueError("The capture has fewer than two complete frames")
 
     velocity, times, distance = get_axes(cfg, len(cube))
-    ranges, dopplers = range_doppler_time(cube, cfg, progress)
+    ranges, dopplers, angles, still, moving = range_doppler_time(cube, cfg, progress)
+    chirp = to_complex(cube[0, 0, 0, 0])  # the first one, from one transmitter-receiver pair
 
-    fig = Figure(figsize=(14, 10), layout="constrained")
+    fig = Figure(figsize=(14, 20), layout="constrained")
     fig.suptitle(f"{path.name}, missing data {missing_data(cube):.3%}")
-    top, bottom = fig.subplots(2)
+    axes = fig.subplot_mosaic([["chirp", "profile"], ["range"] * 2, ["doppler"] * 2, ["angle"] * 2])
     near, far = DOPPLER_RANGE
-    heatmap(top, times, distance, ranges, "Range", "Distance (m)")
-    heatmap(bottom, times, velocity, dopplers, f"Doppler, {near}-{far} m", "Velocity (m/s)")
+    lines(axes["chirp"], np.arange(len(chirp)), {"I": chirp.real, "Q": chirp.imag},
+          "1. Raw signal, one chirp", "Sample", "ADC value")
+    lines(axes["profile"], distance, {"Still": still, "Moving": moving},
+          "2. Range profile, whole recording", "Distance (m)", "dB")
+    heatmap(axes["range"], times, distance, ranges, "3. Range over time", "Distance (m)")
+    heatmap(axes["doppler"], times, velocity, dopplers,
+            f"4. Doppler over time, {near}-{far} m", "Velocity (m/s)")
+    heatmap(axes["angle"], times, ANGLES, angles,
+            f"5. Angle over time, {near}-{far} m", "Angle (degrees)")
 
     out = Path("reports") / f"{path.stem}.pdf"
     out.parent.mkdir(exist_ok=True)
