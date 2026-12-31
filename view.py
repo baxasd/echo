@@ -9,6 +9,8 @@ from matplotlib.figure import Figure  # used without pyplot, which would open a 
 from utils.config import load_config
 from utils.dsp import ANGLES, DOPPLER_RANGE, get_axes, get_cube, load, missing_data, range_doppler_time, to_complex
 
+ANGLE_DB = (-20, 0)  # colour scale of both angle plots, in dB below each frame's peak
+
 
 # --- Progress bar ---
 
@@ -47,10 +49,10 @@ def lines(ax, x, series, title, xlabel, ylabel):
     ax.legend()
 
 
-def heatmap(ax, times, values, heat, title, label):
+def heatmap(ax, times, values, heat, title, label, limits=None):
     """Draw signal strength over time, with `values` on the vertical axis."""
     times, heat = shrink(times, heat)
-    low, high = np.percentile(heat, (5, 99.5))  # keeps outliers from washing out the colours
+    low, high = limits or np.percentile(heat, (5, 99.5))  # keeps outliers from washing out the colours
     image = ax.imshow(
         heat.T,
         extent=(*edges(times), *edges(values)),
@@ -75,12 +77,12 @@ def report(path):
         raise ValueError("The capture has fewer than two complete frames")
 
     velocity, times, distance = get_axes(cfg, len(cube))
-    ranges, dopplers, angles, still, moving = range_doppler_time(cube, cfg, progress)
+    ranges, dopplers, angles, capons, still, moving = range_doppler_time(cube, cfg, progress)
     chirp = to_complex(cube[0, 0, 0, 0])  # the first one, from one transmitter-receiver pair
 
-    fig = Figure(figsize=(14, 20), layout="constrained")
+    fig = Figure(figsize=(14, 25), layout="constrained")
     fig.suptitle(f"{path.name}, missing data {missing_data(cube):.3%}")
-    axes = fig.subplot_mosaic([["chirp", "profile"], ["range"] * 2, ["doppler"] * 2, ["angle"] * 2])
+    axes = fig.subplot_mosaic([["chirp", "profile"], ["range"] * 2, ["doppler"] * 2, ["angle"] * 2, ["capon"] * 2])
     near, far = DOPPLER_RANGE
     lines(axes["chirp"], np.arange(len(chirp)), {"I": chirp.real, "Q": chirp.imag},
           "1. Raw signal, one chirp", "Sample", "ADC value")
@@ -90,7 +92,9 @@ def report(path):
     heatmap(axes["doppler"], times, velocity, dopplers,
             f"4. Doppler over time, {near}-{far} m", "Velocity (m/s)")
     heatmap(axes["angle"], times, ANGLES, angles,
-            f"5. Angle over time, {near}-{far} m", "Angle (degrees)")
+            f"5. Angle over time, delay-and-sum, {near}-{far} m", "Angle (degrees)", ANGLE_DB)
+    heatmap(axes["capon"], times, ANGLES, capons,
+            f"6. Angle over time, Capon, {near}-{far} m", "Angle (degrees)", ANGLE_DB)
 
     out = Path("reports") / f"{path.stem}.pdf"
     out.parent.mkdir(exist_ok=True)
