@@ -1,14 +1,10 @@
 # Turns raw radar samples into distance, velocity and angle over time.
-
 import numpy as np
 
-
 # --- Reading the recording ---
-
 # Opens the file without reading it all into memory
 def load(path):
     return np.memmap(path, dtype=np.int16, mode="r")
-
 
 # Arranges the raw numbers as (frames, loops, tx, rx, samples // 2, 4).
 # Samples are stored in pairs, as four numbers: Q, Q, I, I.
@@ -18,7 +14,6 @@ def get_cube(cfg, raw):
     leftover = raw.size % np.prod(shape)
     return raw[:raw.size - leftover].reshape(-1, *shape)
 
-
 # Joins each Q, Q, I, I group into two complex samples
 def to_complex(groups):
     pairs = np.empty(groups.shape[:-1] + (2,), dtype=np.complex64)
@@ -26,17 +21,13 @@ def to_complex(groups):
     pairs.imag = groups[..., :2]
     return pairs.reshape(*groups.shape[:-2], -1)
 
-
 # --- Power and decibels ---
-
 def to_power(signal):
     return np.abs(signal) ** 2
-
 
 # The tiny offset avoids log of zero
 def to_db(power):
     return 10 * np.log10(power + 1e-12)
-
 
 # Decibels below each row's own peak. Empty rows end up at the bottom.
 def to_peak_db(power):
@@ -44,14 +35,12 @@ def to_peak_db(power):
 
 
 # --- Distance ---
-
 # Fading out both ends keeps strong echoes from spilling into other distances
 def range_fft(samples):
     return np.fft.fft(samples * np.hanning(samples.shape[-1]), axis=-1)
 
 
 # --- Angle ---
-
 # Returns one frame as a row of 8 antennas: (loops, 8, distance).
 # TX1 and TX3 with the 4 receivers act as one row of 8 antennas, half a
 # wavelength apart. TX2 sits higher on the board, so it is left out.
@@ -137,7 +126,6 @@ def range_doppler_time(cube, cfg, distance_range, directions, loading, progress=
 
 
 # --- Plot axes ---
-
 # Velocity (m/s), time (s) and distance (m) of every bin
 def get_axes(cfg, frames):
     loops = cfg["loops"]
@@ -146,14 +134,11 @@ def get_axes(cfg, frames):
     distance = np.arange(cfg["samples"]) * cfg["range_bin"]
     return velocity, times, distance
 
-
 # --- Recording health ---
-
 # Share of data that was lost, from 0 to 1. capture.py fills lost data with zeros.
 # Reading each group of four 2-byte numbers as one 8-byte number makes the check much faster.
 def missing_data(cube):
     return np.mean([(frame.view(np.int64) == 0).mean() for frame in cube])
-
 
 # Table rows (name, value) with the radar settings and basic signal health.
 # The strongest still echo is searched from `min_distance` metres onwards.

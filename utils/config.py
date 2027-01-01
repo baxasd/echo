@@ -1,7 +1,4 @@
-# Reads the radar settings saved next to a recording.
-
 import json
-
 
 # --- Constants ---
 
@@ -11,15 +8,11 @@ SPEED_OF_LIGHT = 299_792_458
 # The only data format dsp.py can read; other settings would give wrong plots
 DATA_LAYOUT = {"adcCfg": "2 1", "adcbufCfg": "-1 0 1 1 1", "lvdsStreamCfg": "-1 0 1 0"}
 
-
 # --- Loading ---
-
 def load_config(json_path):
     return parse_config(json.loads(json_path.read_text())["cfg"])
 
-
 # --- Parsing ---
-
 # Turns radar.cfg commands (no blank lines) into data sizes and real-world units
 def parse_config(lines):
     commands = [line.split() for line in lines]
@@ -35,7 +28,6 @@ def parse_config(lines):
     channel, profile, frame = cfg["channelCfg"], cfg["profileCfg"], cfg["frameCfg"]
 
     # Data sizes. The receiver mask has one bit per receiver: 15 = 0b1111 = 4.
-    # Transmitters take turns, one chirp each.
     rx = int(channel[0]).bit_count()
     tx = int(frame[1]) - int(frame[0]) + 1
     loops = int(frame[2])
